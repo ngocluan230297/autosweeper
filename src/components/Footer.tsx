@@ -69,6 +69,22 @@ export function Footer({ onNavigate }: FooterProps) {
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Resources</p>
               <ul className="space-y-2.5">
+                <li>
+                  <a
+                    href="/guides/"
+                    className="text-sm text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                  >
+                    Guides
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/chains/"
+                    className="text-sm text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                  >
+                    Chains
+                  </a>
+                </li>
                 <li>{link('/refer', 'Refer')}</li>
                 <li>{link('/advanced', 'Advanced')}</li>
                 <li>{link('/privacy', 'Privacy')}</li>

@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "seo:generate": "node scripts/generate-seo-pages.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

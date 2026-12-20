@@ -234,6 +234,50 @@ export function DocsPage({ onNavigate }: DocsPageProps) {
           </div>
         )}
       </section>
+
+      {/* Clean URL Rescue Guides & Chain Pages */}
+      <section className="mt-16 rounded-lg border border-slate-200 dark:border-navy-700 bg-[#f6f9f9] dark:bg-navy-900 p-6 sm:p-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="font-mono text-xs text-teal-600 dark:text-teal-400">/Guides &amp; Networks</p>
+            <h2 className="mt-1 font-display text-2xl font-bold text-navy-900 dark:text-white">
+              Step-by-Step Rescue Guides &amp; Chain Pages
+            </h2>
+          </div>
+          <div className="flex items-center gap-4 text-sm font-semibold">
+            <a href="/guides/" className="text-teal-600 dark:text-teal-400 hover:underline">
+              All guides →
+            </a>
+            <a href="/chains/" className="text-teal-600 dark:text-teal-400 hover:underline">
+              All chains →
+            </a>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            { href: '/guides/bypass-sweeper-bot/', label: 'Bypass a Sweeper Bot (EIP-7702)' },
+            { href: '/guides/claim-airdrop-hacked-wallet/', label: 'Claim Airdrop From Hacked Wallet' },
+            { href: '/guides/rescue-nft/', label: 'Rescue NFTs (0% Protocol Fee)' },
+            { href: '/guides/unstake-hacked-wallet/', label: 'Unstake Locked Tokens' },
+            { href: '/guides/cuu-vi-bi-hack/', label: 'Hướng dẫn cứu ví bị hack (Tiếng Việt)' },
+            { href: '/chains/ethereum/', label: 'Ethereum Wallet Rescue' },
+            { href: '/chains/base/', label: 'Base Wallet Rescue' },
+            { href: '/chains/arbitrum/', label: 'Arbitrum Wallet Rescue' },
+            { href: '/chains/monad/', label: 'Monad Wallet Rescue' },
+            { href: '/chains/berachain/', label: 'Berachain Wallet Rescue' },
+            { href: '/chains/megaeth/', label: 'MegaETH Wallet Rescue' },
+          ].map((item) => (
+            <a
+              key={item.href}
+              href={item.href}
+              className="rounded-md border border-slate-200 dark:border-navy-700 bg-white dark:bg-navy-950 px-4 py-3 text-sm font-medium text-navy-900 dark:text-slate-100 hover:border-teal-500 hover:text-teal-600 dark:hover:border-teal-400 dark:hover:text-teal-400 transition-colors"
+            >
+              {item.label}
+            </a>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }
