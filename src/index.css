@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-navy-950: #06101b;
+  --color-navy-900: #0b192c;
+  --color-navy-800: #11253d;
+  --color-navy-700: #1b3654;
+
+  --color-teal-600: #007f77;
+  --color-teal-500: #00a89d;
+  --color-teal-400: #19c3b8;
+  --color-teal-50: #eaf8f7;
+
+  --color-lime-500: #8dc63f;
+  --color-lime-400: #a0dc47;
+  --color-lime-300: #b8ea6c;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #ffffff;
+    color: #0b192c;
+  }
+
+  html.dark {
+    background-color: #06101b;
+    color: #eef4f5;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  :focus-visible {
+    outline: 2px solid #00a89d;
+    outline-offset: 2px;
+  }
+}
+
+/* Signature chamfered architectural corner echoing antidrain.dev */
+.chamfer-tr {
+  clip-path: polygon(0 0, calc(100% - 32px) 0, 100% 32px, 100% 100%, 0 100%);
+}
+
+.chamfer-tr-sm {
+  clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 0 100%);
+}
+
+/* Continuous chain marquee */
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee-scroll 34s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+/* Brand mark logo crop: isolates the wallet + hand + ETH icon cleanly from the square white PNG */
+.logo-mark-crop {
+  mix-blend-mode: multiply;
+}
+
+html.dark .logo-mark-crop {
+  mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

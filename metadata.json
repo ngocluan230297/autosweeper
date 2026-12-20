@@ -1,0 +1,6 @@
+{
+  "name": "Autosweeper",
+  "description": "EVM wallet rescue tool powered by EIP-7702. Claim airdrops, recover staked tokens, and rescue NFTs from compromised wallets with sponsored atomic transactions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
