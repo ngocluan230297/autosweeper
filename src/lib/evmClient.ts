@@ -1,7 +1,9 @@
 import {
   createPublicClient,
   createWalletClient,
+  decodeErrorResult,
   defineChain,
+  fallback,
   http,
   formatEther,
   formatGwei,
@@ -11,6 +13,7 @@ import {
 } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { type EvmChainConfig } from './chains';
+import { TESTCLAIM_ABI, TESTCLAIM_ERROR_MESSAGES } from './testclaimAbi';
 import {
   calculateGasMultiplierWei,
   calculateMaxWithdrawableWei,
@@ -64,13 +67,28 @@ export function buildViemChain(config: EvmChainConfig) {
   });
 }
 
+export function buildRpcTransport(
+  primaryRpcUrl: string,
+  chain?: EvmChainConfig,
+  timeout = 12_000
+) {
+  const candidates = [primaryRpcUrl, ...(chain?.fallbackRpcUrls ?? [])].filter(
+    (url, idx, arr) => Boolean(url) && arr.indexOf(url) === idx
+  );
+  if (candidates.length <= 1) {
+    return http(primaryRpcUrl, { timeout, retryCount: 1 });
+  }
+  return fallback(
+    candidates.map((url) => http(url, { timeout, retryCount: 1 })),
+    { rank: false }
+  );
+}
+
 export function createClientForRpc(rpcUrl: string, chain?: EvmChainConfig) {
-  const viemChain = chain
-    ? buildViemChain(chain)
-    : undefined;
+  const viemChain = chain ? buildViemChain(chain) : undefined;
   return createPublicClient({
     chain: viemChain,
-    transport: http(rpcUrl, { timeout: 10000, retryCount: 1 }),
+    transport: buildRpcTransport(rpcUrl, chain, 10_000),
   });
 }
 
@@ -290,6 +308,112 @@ export function buildTokenTransferCall(params: {
   };
 }
 
+export type TxConfirmationStatus = 'confirmed' | 'reverted' | 'pending_timeout';
+
+export interface TxConfirmationResult {
+  status: TxConfirmationStatus;
+  blockNumber?: bigint;
+  gasUsed?: bigint;
+  reason?: string;
+}
+
+export function decodeTestclaimError(err: unknown): string {
+  const rawObj = err as {
+    shortMessage?: string;
+    message?: string;
+    data?: Hex;
+    cause?: { data?: Hex; shortMessage?: string; message?: string };
+  };
+  const revertData = rawObj?.data ?? rawObj?.cause?.data;
+  if (typeof revertData === 'string' && revertData.startsWith('0x') && revertData.length >= 10) {
+    try {
+      const decoded = decodeErrorResult({ abi: TESTCLAIM_ABI, data: revertData as Hex });
+      const friendly = TESTCLAIM_ERROR_MESSAGES[decoded.errorName];
+      if (friendly) return `${decoded.errorName}: ${friendly}`;
+      return `Contract reverted: ${decoded.errorName}`;
+    } catch {
+      // Fall through to standard message
+    }
+  }
+  const msg = rawObj?.shortMessage || rawObj?.cause?.shortMessage || rawObj?.message || 'Transaction failed.';
+  for (const [name, friendly] of Object.entries(TESTCLAIM_ERROR_MESSAGES)) {
+    if (msg.includes(name)) return `${name}: ${friendly}`;
+  }
+  return msg;
+}
+
+export async function waitForTxConfirmation(
+  chain: EvmChainConfig,
+  txHash: Hex,
+  timeoutMs = 60_000
+): Promise<TxConfirmationResult> {
+  const publicClient = createPublicClient({
+    chain: buildViemChain(chain),
+    transport: buildRpcTransport(chain.rpcUrl, chain, 15_000),
+  });
+
+  try {
+    const receipt = await publicClient.waitForTransactionReceipt({
+      hash: txHash,
+      confirmations: 1,
+      pollingInterval: 2000,
+      timeout: timeoutMs,
+    });
+    if (receipt.status === 'success') {
+      return {
+        status: 'confirmed',
+        blockNumber: receipt.blockNumber,
+        gasUsed: receipt.gasUsed,
+      };
+    }
+    return {
+      status: 'reverted',
+      blockNumber: receipt.blockNumber,
+      gasUsed: receipt.gasUsed,
+      reason: `Transaction was mined in block #${receipt.blockNumber.toString()} but reverted on-chain.`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.toLowerCase().includes('timed out')) {
+      return {
+        status: 'pending_timeout',
+        reason: 'Still pending or not yet indexed by the RPC after 60s. Check the explorer link.',
+      };
+    }
+    return {
+      status: 'pending_timeout',
+      reason: decodeTestclaimError(err),
+    };
+  }
+}
+
+async function resolveFeeParams(
+  publicClient: ReturnType<typeof createPublicClient>,
+  gasMultiplier: number,
+  customGasGwei?: string
+): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+  if (customGasGwei && Number(customGasGwei) > 0) {
+    const customWei = BigInt(Math.round(Number(customGasGwei) * 1e9));
+    const priority = customWei / 5n > 0n ? customWei / 5n : customWei;
+    return { maxFeePerGas: customWei, maxPriorityFeePerGas: priority };
+  }
+  try {
+    const fees = await publicClient.estimateFeesPerGas();
+    if (fees.maxFeePerGas && fees.maxPriorityFeePerGas) {
+      const maxFeePerGas = calculateGasMultiplierWei(fees.maxFeePerGas, gasMultiplier);
+      const rawPriority = calculateGasMultiplierWei(fees.maxPriorityFeePerGas, gasMultiplier);
+      const maxPriorityFeePerGas = rawPriority <= maxFeePerGas ? rawPriority : maxFeePerGas;
+      return { maxFeePerGas, maxPriorityFeePerGas };
+    }
+  } catch {
+    // Fallback to legacy getGasPrice
+  }
+  const baseGasPrice = await publicClient.getGasPrice();
+  const maxFeePerGas = calculateGasMultiplierWei(baseGasPrice, gasMultiplier);
+  const maxPriorityFeePerGas = maxFeePerGas / 5n > 0n ? maxFeePerGas / 5n : maxFeePerGas;
+  return { maxFeePerGas, maxPriorityFeePerGas };
+}
+
 /**
  * Signs a real EIP-7702 authorization locally in the browser and broadcasts
  * a sponsor-paid type 0x04 transaction targeting the compromised EOA.
@@ -305,11 +429,18 @@ export async function executeSponsoredEip7702Rescue(params: {
   primaryValueEth?: string;
   gasMultiplier: number;
   customGasGwei?: string;
-}): Promise<{ txHash: Hex; authorizationAddress: Address; nonce: number }> {
+  onBroadcast?: (txHash: Hex) => void;
+}): Promise<{
+  txHash: Hex;
+  authorizationAddress: Address;
+  nonce: number;
+  confirmation: TxConfirmationResult;
+}> {
   const viemChain = buildViemChain(params.chain);
+  const transport = buildRpcTransport(params.chain.rpcUrl, params.chain, 15_000);
   const publicClient = createPublicClient({
     chain: viemChain,
-    transport: http(params.chain.rpcUrl, { timeout: 15000, retryCount: 1 }),
+    transport,
   });
 
   const sponsorAccount = privateKeyToAccount(params.sponsorPrivateKey);
@@ -318,31 +449,37 @@ export async function executeSponsoredEip7702Rescue(params: {
   const walletClient = createWalletClient({
     account: sponsorAccount,
     chain: viemChain,
-    transport: http(params.chain.rpcUrl, { timeout: 15000, retryCount: 1 }),
+    transport,
   });
 
-  const baseGasPrice = params.customGasGwei && Number(params.customGasGwei) > 0
-    ? BigInt(Math.round(Number(params.customGasGwei) * 1e9))
-    : await publicClient.getGasPrice();
+  const { maxFeePerGas, maxPriorityFeePerGas } = await resolveFeeParams(
+    publicClient,
+    params.gasMultiplier,
+    params.customGasGwei
+  );
 
-  const maxFeePerGas = calculateGasMultiplierWei(baseGasPrice, params.gasMultiplier);
-  const maxPriorityFeePerGas = maxFeePerGas / 10n > 0n ? maxFeePerGas / 10n : maxFeePerGas;
-
-  const compromisedNonce = await publicClient.getTransactionCount({
+  const baseCompNonce = await publicClient.getTransactionCount({
     address: compromisedAccount.address,
+    blockTag: 'pending',
   });
+  // Per EIP-7702: when the sponsor and authorizing account are identical, authorization nonce = tx nonce + 1
+  const authorizationNonce =
+    sponsorAccount.address.toLowerCase() === compromisedAccount.address.toLowerCase()
+      ? baseCompNonce + 1
+      : baseCompNonce;
 
   // Real client-side EIP-7702 authorization signing (never sent anywhere except RPC)
   const authorization = await walletClient.signAuthorization({
     account: compromisedAccount,
     contractAddress: params.delegationContract,
     chainId: params.chain.chainId,
-    nonce: compromisedNonce,
+    nonce: authorizationNonce,
   });
 
-  const valueWei = params.primaryValueEth && Number(params.primaryValueEth) > 0
-    ? parseEther(params.primaryValueEth)
-    : 0n;
+  const valueWei =
+    params.primaryValueEth && Number(params.primaryValueEth) > 0
+      ? parseEther(params.primaryValueEth)
+      : 0n;
 
   const txHash = await walletClient.sendTransaction({
     account: sponsorAccount,
@@ -354,10 +491,14 @@ export async function executeSponsoredEip7702Rescue(params: {
     maxPriorityFeePerGas,
   });
 
+  params.onBroadcast?.(txHash);
+  const confirmation = await waitForTxConfirmation(params.chain, txHash);
+
   return {
     txHash,
     authorizationAddress: params.delegationContract,
-    nonce: compromisedNonce,
+    nonce: authorizationNonce,
+    confirmation,
   };
 }
 
@@ -367,17 +508,19 @@ export async function withdrawSponsorGas(params: {
   recipient: Address;
   amountEth: string | 'max';
   gasMultiplier: number;
-}): Promise<{ txHash: Hex; sentWei: bigint }> {
+  onBroadcast?: (txHash: Hex) => void;
+}): Promise<{ txHash: Hex; sentWei: bigint; confirmation: TxConfirmationResult }> {
   const viemChain = buildViemChain(params.chain);
+  const transport = buildRpcTransport(params.chain.rpcUrl, params.chain, 15_000);
   const publicClient = createPublicClient({
     chain: viemChain,
-    transport: http(params.chain.rpcUrl, { timeout: 15000, retryCount: 1 }),
+    transport,
   });
   const sponsorAccount = privateKeyToAccount(params.sponsorPrivateKey);
   const walletClient = createWalletClient({
     account: sponsorAccount,
     chain: viemChain,
-    transport: http(params.chain.rpcUrl, { timeout: 15000, retryCount: 1 }),
+    transport,
   });
 
   const [balanceWei, baseGasPrice] = await Promise.all([
@@ -408,5 +551,8 @@ export async function withdrawSponsorGas(params: {
     gasPrice,
   });
 
-  return { txHash, sentWei: sendWei };
+  params.onBroadcast?.(txHash);
+  const confirmation = await waitForTxConfirmation(params.chain, txHash);
+
+  return { txHash, sentWei: sendWei, confirmation };
 }

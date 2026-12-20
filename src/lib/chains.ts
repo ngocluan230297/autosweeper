@@ -34,6 +34,14 @@ export const DELEGATION_CONTRACT_ADDRESS =
 export const RESCUE_FEE_PERCENT = 20;
 export const USER_RECEIVE_PERCENT = 80;
 
+const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+export const ALCHEMY_API_KEY = metaEnv?.VITE_ALCHEMY_API_KEY?.trim() ?? '';
+
+export function buildAlchemyRpcUrl(slug: string, apiKey = ALCHEMY_API_KEY): string | null {
+  if (!apiKey || !slug) return null;
+  return `https://${slug}.g.alchemy.com/v2/${apiKey}`;
+}
+
 export interface EvmChainConfig {
   id: string;
   chainId: number;
@@ -46,7 +54,18 @@ export interface EvmChainConfig {
   explorerUrl: string;
   accentColor: string;
   eip7702Supported: boolean;
+  alchemySlug?: string;
   isCustom?: boolean;
+}
+
+function withAlchemyRpc(chain: EvmChainConfig): EvmChainConfig {
+  const alchemyUrl = chain.alchemySlug ? buildAlchemyRpcUrl(chain.alchemySlug) : null;
+  if (!alchemyUrl) return chain;
+  return {
+    ...chain,
+    rpcUrl: alchemyUrl,
+    fallbackRpcUrls: [chain.rpcUrl, ...chain.fallbackRpcUrls],
+  };
 }
 
 export const EVM_CHAINS: EvmChainConfig[] = [
@@ -62,6 +81,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://etherscan.io',
     accentColor: '#627EEA',
     eip7702Supported: true,
+    alchemySlug: 'eth-mainnet',
   },
   {
     id: 'base',
@@ -75,6 +95,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://basescan.org',
     accentColor: '#0052FF',
     eip7702Supported: true,
+    alchemySlug: 'base-mainnet',
   },
   {
     id: 'arbitrum',
@@ -88,6 +109,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://arbiscan.io',
     accentColor: '#28A0F0',
     eip7702Supported: true,
+    alchemySlug: 'arb-mainnet',
   },
   {
     id: 'bsc',
@@ -101,6 +123,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://bscscan.com',
     accentColor: '#F0B90B',
     eip7702Supported: true,
+    alchemySlug: 'bnb-mainnet',
   },
   {
     id: 'optimism',
@@ -114,6 +137,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://optimistic.etherscan.io',
     accentColor: '#FF0420',
     eip7702Supported: true,
+    alchemySlug: 'opt-mainnet',
   },
   {
     id: 'polygon',
@@ -127,6 +151,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://polygonscan.com',
     accentColor: '#8247E5',
     eip7702Supported: true,
+    alchemySlug: 'polygon-mainnet',
   },
   {
     id: 'monad',
@@ -140,6 +165,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://monadexplorer.com',
     accentColor: '#836EF9',
     eip7702Supported: true,
+    alchemySlug: 'monad-mainnet',
   },
   {
     id: 'plume',
@@ -166,6 +192,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://megaexplorer.xyz',
     accentColor: '#19C3B8',
     eip7702Supported: true,
+    alchemySlug: 'megaeth-mainnet',
   },
   {
     id: 'sei',
@@ -179,6 +206,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://seitrace.com',
     accentColor: '#9E1F19',
     eip7702Supported: true,
+    alchemySlug: 'sei-mainnet',
   },
   {
     id: 'ink',
@@ -192,6 +220,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://explorer.inkonchain.com',
     accentColor: '#7132F5',
     eip7702Supported: true,
+    alchemySlug: 'ink-mainnet',
   },
   {
     id: 'unichain',
@@ -205,6 +234,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://uniscan.xyz',
     accentColor: '#FF007A',
     eip7702Supported: true,
+    alchemySlug: 'unichain-mainnet',
   },
   {
     id: 'berachain',
@@ -218,6 +248,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://berascan.com',
     accentColor: '#814625',
     eip7702Supported: true,
+    alchemySlug: 'berachain-mainnet',
   },
   {
     id: 'plasma',
@@ -231,6 +262,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     explorerUrl: 'https://plasmascan.to',
     accentColor: '#16A34A',
     eip7702Supported: true,
+    alchemySlug: 'plasma-mainnet',
   },
   {
     id: 'somnia',
@@ -245,7 +277,7 @@ export const EVM_CHAINS: EvmChainConfig[] = [
     accentColor: '#00A89D',
     eip7702Supported: true,
   },
-];
+].map(withAlchemyRpc);
 
 export function getChainById(id: string): EvmChainConfig | undefined {
   return EVM_CHAINS.find((c) => c.id === id);

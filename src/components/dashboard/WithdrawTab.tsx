@@ -14,9 +14,11 @@ import {
   type SponsorWalletRecord,
 } from '../../lib/evmUtils';
 import {
+  decodeTestclaimError,
   fetchGasPrice,
   fetchNativeBalance,
   withdrawSponsorGas,
+  type TxConfirmationStatus,
 } from '../../lib/evmClient';
 
 interface WithdrawTabProps {
@@ -45,7 +47,13 @@ export function WithdrawTab({
   const [loadingInfo, setLoadingInfo] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const [txResult, setTxResult] = useState<{ hash: string; explorer: string } | null>(null);
+  const [txResult, setTxResult] = useState<{
+    hash: string;
+    explorer: string;
+    status: 'confirming' | TxConfirmationStatus;
+    blockNumber?: string;
+    reason?: string;
+  } | null>(null);
 
   const loadChainState = async () => {
     if (!sponsor) return;
@@ -127,9 +135,21 @@ export function WithdrawTab({
         recipient: recipient.trim() as `0x${string}`,
         amountEth: useMax ? 'max' : amount.trim(),
         gasMultiplier,
+        onBroadcast: (hash) => {
+          const explorer = getExplorerTxUrl(selectedChain.explorerUrl, hash);
+          setTxResult({ hash, explorer, status: 'confirming' });
+          onNotify('info', `Withdrawal broadcast on ${selectedChain.name}. Waiting for confirmation...`);
+        },
       });
       const explorer = getExplorerTxUrl(selectedChain.explorerUrl, res.txHash);
-      setTxResult({ hash: res.txHash, explorer });
+      const conf = res.confirmation;
+      setTxResult({
+        hash: res.txHash,
+        explorer,
+        status: conf.status,
+        blockNumber: conf.blockNumber?.toString(),
+        reason: conf.reason,
+      });
       onAddHistory({
         id: `wd-${Date.now()}`,
         timestamp: Date.now(),
@@ -138,15 +158,24 @@ export function WithdrawTab({
         operation: 'withdraw_gas',
         delegationContract: '—',
         recipientAddress: recipient.trim(),
-        status: 'submitted',
+        status: conf.status === 'reverted' ? 'failed' : 'submitted',
         txHash: res.txHash,
         explorerUrl: explorer,
-        summary: `Withdrew ${formatEther(res.sentWei)} ${selectedChain.nativeSymbol} from sponsor wallet`,
+        summary:
+          conf.status === 'confirmed'
+            ? `Withdrew ${formatEther(res.sentWei)} ${selectedChain.nativeSymbol} (block #${conf.blockNumber?.toString()})`
+            : conf.reason ?? `Withdrawal broadcast (${formatEther(res.sentWei)} ${selectedChain.nativeSymbol})`,
       });
-      onNotify('success', `Withdrawal transaction submitted on ${selectedChain.name}.`);
+      if (conf.status === 'confirmed') {
+        onNotify('success', `Confirmed in block #${conf.blockNumber?.toString()} on ${selectedChain.name}.`);
+      } else if (conf.status === 'reverted') {
+        onNotify('error', conf.reason ?? 'Withdrawal reverted on-chain.');
+      } else {
+        onNotify('info', conf.reason ?? 'Withdrawal still pending confirmation.');
+      }
       loadChainState();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Withdrawal failed.';
+      const msg = decodeTestclaimError(err);
       setError(msg);
       onNotify('error', msg);
     } finally {
@@ -302,16 +331,40 @@ export function WithdrawTab({
       )}
 
       {txResult && (
-        <div className="rounded-md border border-teal-500/40 bg-teal-50 dark:bg-navy-800 p-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <p className="flex items-center gap-2 text-teal-800 dark:text-teal-200 font-medium">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>Withdrawal broadcast: {txResult.hash.slice(0, 14)}…</span>
-          </p>
+        <div
+          className={`rounded-md border p-4 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+            txResult.status === 'confirmed'
+              ? 'border-teal-500/40 bg-teal-50 dark:bg-navy-800 text-teal-800 dark:text-teal-200'
+              : txResult.status === 'reverted'
+                ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <div className="space-y-1">
+            <p className="flex items-center gap-2 font-medium">
+              {txResult.status === 'confirming' && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+              {txResult.status === 'confirmed' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+              {(txResult.status === 'reverted' || txResult.status === 'pending_timeout') && (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {txResult.status === 'confirming' &&
+                  `Waiting for block confirmation: ${txResult.hash.slice(0, 14)}…`}
+                {txResult.status === 'confirmed' &&
+                  `Confirmed in block #${txResult.blockNumber}: ${txResult.hash.slice(0, 14)}…`}
+                {txResult.status === 'reverted' &&
+                  `Reverted in block #${txResult.blockNumber}: ${txResult.hash.slice(0, 14)}…`}
+                {txResult.status === 'pending_timeout' &&
+                  `Pending confirmation: ${txResult.hash.slice(0, 14)}…`}
+              </span>
+            </p>
+            {txResult.reason && <p className="text-xs opacity-90">{txResult.reason}</p>}
+          </div>
           <a
             href={txResult.explorer}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-300 underline"
+            className="inline-flex items-center gap-1 font-semibold underline shrink-0"
           >
             <span>View on Explorer</span>
             <ArrowUpRight className="h-3.5 w-3.5" />

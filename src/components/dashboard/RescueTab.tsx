@@ -34,11 +34,13 @@ import {
 } from '../../lib/evmUtils';
 import {
   checkChainRpcSupport,
+  decodeTestclaimError,
   deriveAddressFromPrivateKey,
   executeSponsoredEip7702Rescue,
   fetchErc20Info,
   fetchGasPrice,
   inspectAddressBytecode,
+  type TxConfirmationStatus,
 } from '../../lib/evmClient';
 import { CopyButton } from '../CopyButton';
 
@@ -108,6 +110,7 @@ export function RescueTab({
   const [customChainId, setCustomChainId] = useState<number>(1);
   const [customChainName, setCustomChainName] = useState('Custom EVM');
   const [customNativeSymbol, setCustomNativeSymbol] = useState('ETH');
+  const [customExplorerUrl, setCustomExplorerUrl] = useState('');
   const [checkingCustomRpc, setCheckingCustomRpc] = useState(false);
 
   const [editContractOpen, setEditContractOpen] = useState(false);
@@ -151,7 +154,13 @@ export function RescueTab({
   const [formError, setFormError] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [executing, setExecuting] = useState(false);
-  const [txSuccess, setTxSuccess] = useState<{ hash: string; explorer: string } | null>(null);
+  const [txResult, setTxResult] = useState<{
+    hash: string;
+    explorer: string;
+    status: 'confirming' | TxConfirmationStatus;
+    blockNumber?: string;
+    reason?: string;
+  } | null>(null);
   const [walletDelegationNote, setWalletDelegationNote] = useState('');
 
   const activeChain: EvmChainConfig = useCustomChain
@@ -164,7 +173,7 @@ export function RescueTab({
         nativeDecimals: 18,
         rpcUrl: customRpcUrl.trim(),
         fallbackRpcUrls: [],
-        explorerUrl: 'https://etherscan.io',
+        explorerUrl: isValidRpcUrl(customExplorerUrl) ? customExplorerUrl.trim() : '',
         accentColor: '#00A89D',
         eip7702Supported: true,
         isCustom: true,
@@ -430,7 +439,7 @@ export function RescueTab({
 
     setExecuting(true);
     setFormError('');
-    setTxSuccess(null);
+    setTxResult(null);
 
     try {
       const res = await executeSponsoredEip7702Rescue({
@@ -443,10 +452,27 @@ export function RescueTab({
         primaryValueEth: txValueEth,
         gasMultiplier,
         customGasGwei: gasPreset === 'custom' ? customGasGwei : undefined,
+        onBroadcast: (hash) => {
+          const explorer = activeChain.explorerUrl
+            ? getExplorerTxUrl(activeChain.explorerUrl, hash)
+            : '';
+          setPreviewOpen(false);
+          setTxResult({ hash, explorer, status: 'confirming' });
+          onNotify('info', `Broadcast sent on ${activeChain.name}. Waiting for block confirmation...`);
+        },
       });
 
-      const explorer = getExplorerTxUrl(activeChain.explorerUrl, res.txHash);
-      setTxSuccess({ hash: res.txHash, explorer });
+      const explorer = activeChain.explorerUrl
+        ? getExplorerTxUrl(activeChain.explorerUrl, res.txHash)
+        : '';
+      const conf = res.confirmation;
+      setTxResult({
+        hash: res.txHash,
+        explorer,
+        status: conf.status,
+        blockNumber: conf.blockNumber?.toString(),
+        reason: conf.reason,
+      });
       setPreviewOpen(false);
       onAddHistory({
         id: `res-${Date.now()}`,
@@ -457,14 +483,25 @@ export function RescueTab({
         delegationContract,
         compromisedAddress: derivedCompromised ?? undefined,
         recipientAddress: safeRecipient.trim(),
-        status: 'submitted',
+        status: conf.status === 'reverted' ? 'failed' : 'submitted',
         txHash: res.txHash,
-        explorerUrl: explorer,
-        summary: `${OPERATIONS.find((o) => o.id === operation)?.label ?? 'Rescue'} via EIP-7702`,
+        explorerUrl: explorer || undefined,
+        summary:
+          conf.status === 'confirmed'
+            ? `Confirmed in block #${conf.blockNumber?.toString()}`
+            : conf.status === 'reverted'
+              ? `Reverted in block #${conf.blockNumber?.toString()}`
+              : 'Pending confirmation on RPC',
       });
-      onNotify('success', `EIP-7702 rescue transaction submitted on ${activeChain.name}.`);
+      if (conf.status === 'confirmed') {
+        onNotify('success', `Confirmed in block #${conf.blockNumber?.toString()} on ${activeChain.name}.`);
+      } else if (conf.status === 'reverted') {
+        onNotify('error', conf.reason ?? 'Transaction reverted on-chain.');
+      } else {
+        onNotify('info', conf.reason ?? 'Transaction still pending confirmation.');
+      }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Transaction broadcast failed.';
+      const msg = decodeTestclaimError(e);
       setFormError(msg);
       setPreviewOpen(false);
       onAddHistory({
@@ -694,6 +731,18 @@ export function RescueTab({
                   {checkingCustomRpc && <Loader2 className="h-3 w-3 animate-spin" />}
                   <span>Detect</span>
                 </button>
+              </div>
+              <div className="sm:col-span-12 space-y-1">
+                <label className="text-xs text-slate-500 dark:text-slate-400">
+                  Block Explorer URL (optional)
+                </label>
+                <input
+                  type="url"
+                  value={customExplorerUrl}
+                  onChange={(e) => setCustomExplorerUrl(e.target.value)}
+                  placeholder="https://explorer.example.com"
+                  className="h-10 w-full rounded-md border border-slate-300 dark:border-navy-700 bg-white dark:bg-navy-900 px-3 font-mono text-xs text-navy-900 dark:text-slate-100"
+                />
               </div>
             </div>
           )}
@@ -1169,21 +1218,47 @@ export function RescueTab({
           </p>
         )}
 
-        {txSuccess && (
-          <div className="rounded-md border border-teal-500/40 bg-teal-50 dark:bg-navy-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
-            <p className="flex items-center gap-2 font-medium text-teal-800 dark:text-teal-200">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Submitted tx: {truncateAddress(txSuccess.hash, 12, 8)}</span>
-            </p>
-            <a
-              href={txSuccess.explorer}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-300 underline"
-            >
-              <span>View on Explorer</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
+        {txResult && (
+          <div
+            className={`rounded-md border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm ${
+              txResult.status === 'confirmed'
+                ? 'border-teal-500/40 bg-teal-50 dark:bg-navy-800 text-teal-800 dark:text-teal-200'
+                : txResult.status === 'reverted'
+                  ? 'border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                  : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
+            }`}
+          >
+            <div className="space-y-1">
+              <p className="flex items-center gap-2 font-medium">
+                {txResult.status === 'confirming' && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+                {txResult.status === 'confirmed' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                {(txResult.status === 'reverted' || txResult.status === 'pending_timeout') && (
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                )}
+                <span>
+                  {txResult.status === 'confirming' &&
+                    `Waiting for block confirmation: ${truncateAddress(txResult.hash, 12, 8)}`}
+                  {txResult.status === 'confirmed' &&
+                    `Confirmed in block #${txResult.blockNumber}: ${truncateAddress(txResult.hash, 12, 8)}`}
+                  {txResult.status === 'reverted' &&
+                    `Reverted on-chain (block #${txResult.blockNumber}): ${truncateAddress(txResult.hash, 12, 8)}`}
+                  {txResult.status === 'pending_timeout' &&
+                    `Pending confirmation: ${truncateAddress(txResult.hash, 12, 8)}`}
+                </span>
+              </p>
+              {txResult.reason && <p className="text-xs opacity-90">{txResult.reason}</p>}
+            </div>
+            {txResult.explorer && (
+              <a
+                href={txResult.explorer}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold underline shrink-0"
+              >
+                <span>View on Explorer</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            )}
           </div>
         )}
 
