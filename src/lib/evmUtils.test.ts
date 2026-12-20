@@ -121,8 +121,8 @@ test('formatting helpers behave cleanly', () => {
   );
   assert.deepEqual(
     SITE_DOMAINS.map((d) => d.domain),
-    ['autosweeper.tech', 'antidrain.tech']
+    ['www.autosweeper.tech', 'antidrain.tech']
   );
-  assert.equal(getActiveSiteDomain(), 'autosweeper.tech');
-  assert.equal(getActiveSiteUrl(), 'https://autosweeper.tech');
+  assert.equal(getActiveSiteDomain(), 'www.autosweeper.tech');
+  assert.equal(getActiveSiteUrl(), 'https://www.autosweeper.tech');
 });
