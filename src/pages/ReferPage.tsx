@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { BRAND_NAME, RESCUE_FEE_PERCENT } from '../lib/chains';
+import { BRAND_NAME, RESCUE_FEE_PERCENT, SITE_URL } from '../lib/chains';
 import {
   calculateRescueFeeSplit,
   generateReferralCode,
@@ -28,9 +28,7 @@ export function ReferPage() {
     }
   }, [code]);
 
-  const baseOrigin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://autosweeper.app';
-  const refLink = `${baseOrigin}/#/dashboard?ref=${encodeURIComponent(code)}`;
+  const refLink = `${SITE_URL}/#/dashboard?ref=${encodeURIComponent(code)}`;
 
   const split = calculateRescueFeeSplit(rescueValueUsd, 'token');
   const referrerShare = split.feeAmount * 0.25; // 25% of protocol rescue fee

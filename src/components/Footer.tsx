@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
-import { BRAND_NAME, X_HANDLE, X_URL } from '../lib/chains';
+import { BRAND_NAME, SITE_DOMAIN, SITE_URL, X_HANDLE, X_URL } from '../lib/chains';
 import { BrandLogo } from './BrandLogo';
 import { type AppRoute } from './Navbar';
 
@@ -79,6 +79,17 @@ export function Footer({ onNavigate }: FooterProps) {
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Follow us</p>
               <ul className="space-y-2.5">
+                <li>
+                  <a
+                    href={SITE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
+                  >
+                    <span>{SITE_DOMAIN}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                </li>
                 <li>
                   <a
                     href={X_URL}

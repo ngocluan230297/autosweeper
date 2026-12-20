@@ -1,5 +1,7 @@
 export const BRAND_NAME = 'Autosweeper';
 export const BRAND_LOGO_PATH = '/assets/aistudio/autosweeper-eth-rescue-logo_a2338f50.png';
+export const SITE_DOMAIN = 'autosweeper.tech';
+export const SITE_URL = 'https://autosweeper.tech';
 export const X_URL = 'https://x.com/Autosweeper_dev';
 export const X_HANDLE = '@Autosweeper_dev';
 
