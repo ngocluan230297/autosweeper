@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
-import { BRAND_NAME, SITE_DOMAINS, X_HANDLE, X_URL } from '../lib/chains';
+import { BRAND_NAME, X_HANDLE, X_URL } from '../lib/chains';
 import { BrandLogo } from './BrandLogo';
 import { type AppRoute } from './Navbar';
 
@@ -78,32 +78,22 @@ export function Footer({ onNavigate }: FooterProps) {
 
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Follow us</p>
-              <ul className="space-y-2.5">
-                {SITE_DOMAINS.map(({ domain, url }) => (
-                  <li key={domain}>
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
-                    >
-                      <span>{domain}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-                    </a>
-                  </li>
-                ))}
-                <li>
-                  <a
-                    href={X_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-sm text-slate-600 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
-                  >
-                    <span>X · {X_HANDLE}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-                  </a>
-                </li>
-              </ul>
+              <a
+                href={X_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Follow ${BRAND_NAME} on X (${X_HANDLE})`}
+                title={`X (${X_HANDLE})`}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 dark:border-navy-700 text-slate-700 dark:text-slate-200 hover:border-teal-500 hover:text-teal-600 dark:hover:border-teal-400 dark:hover:text-teal-400 transition-colors"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  className="h-4 w-4 fill-current"
+                >
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+              </a>
             </div>
           </nav>
         </div>
