@@ -16,7 +16,14 @@ import {
   formatCountdown,
   truncateAddress,
 } from './evmUtils';
-import { DELEGATION_CONTRACT_ADDRESS, EVM_CHAINS, getExplorerTxUrl } from './chains';
+import {
+  DELEGATION_CONTRACT_ADDRESS,
+  EVM_CHAINS,
+  SITE_DOMAINS,
+  getActiveSiteDomain,
+  getActiveSiteUrl,
+  getExplorerTxUrl,
+} from './chains';
 
 test('delegation contract matches configured Autosweeper address', () => {
   assert.equal(DELEGATION_CONTRACT_ADDRESS, '0x5773303A580ebB18179AAE36dC36d29d4604469c');
@@ -112,4 +119,10 @@ test('formatting helpers behave cleanly', () => {
     getExplorerTxUrl('https://etherscan.io/', '0xabc'),
     'https://etherscan.io/tx/0xabc'
   );
+  assert.deepEqual(
+    SITE_DOMAINS.map((d) => d.domain),
+    ['autosweeper.tech', 'antidrain.tech']
+  );
+  assert.equal(getActiveSiteDomain(), 'autosweeper.tech');
+  assert.equal(getActiveSiteUrl(), 'https://autosweeper.tech');
 });

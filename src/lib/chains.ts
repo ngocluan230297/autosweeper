@@ -2,6 +2,26 @@ export const BRAND_NAME = 'Autosweeper';
 export const BRAND_LOGO_PATH = '/assets/aistudio/autosweeper-eth-rescue-logo_a2338f50.png';
 export const SITE_DOMAIN = 'autosweeper.tech';
 export const SITE_URL = 'https://autosweeper.tech';
+export const ALT_SITE_DOMAIN = 'antidrain.tech';
+export const ALT_SITE_URL = 'https://antidrain.tech';
+export const SITE_DOMAINS = [
+  { domain: SITE_DOMAIN, url: SITE_URL },
+  { domain: ALT_SITE_DOMAIN, url: ALT_SITE_URL },
+] as const;
+
+export function getActiveSiteDomain(): string {
+  if (typeof window !== 'undefined' && window.location.hostname) {
+    const host = window.location.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === ALT_SITE_DOMAIN) return ALT_SITE_DOMAIN;
+    if (host === SITE_DOMAIN) return SITE_DOMAIN;
+  }
+  return SITE_DOMAIN;
+}
+
+export function getActiveSiteUrl(): string {
+  return `https://${getActiveSiteDomain()}`;
+}
+
 export const X_URL = 'https://x.com/Autosweeper_dev';
 export const X_HANDLE = '@Autosweeper_dev';
 
