@@ -33,6 +33,12 @@ import {
   type SponsorWalletRecord,
 } from '../../lib/evmUtils';
 import {
+  TESTCLAIM_STD_ERC1155,
+  TESTCLAIM_STD_ERC721,
+  TESTCLAIM_ZERO_ADDRESS,
+  type TestclaimNftItem,
+} from '../../lib/testclaimAbi';
+import {
   checkChainRpcSupport,
   decodeTestclaimError,
   deriveAddressFromPrivateKey,
@@ -40,6 +46,7 @@ import {
   fetchErc20Info,
   fetchGasPrice,
   inspectAddressBytecode,
+  type RescueStage,
   type TxConfirmationStatus,
 } from '../../lib/evmClient';
 import { CopyButton } from '../CopyButton';
@@ -150,16 +157,36 @@ export function RescueTab({
   const [scheduleNotes, setScheduleNotes] = useState('');
   const [nowTick, setNowTick] = useState(Date.now());
 
+  // Referrer & EIP-7702 cleanup
+  const [referrerAddress, setReferrerAddress] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const searchRef = new URLSearchParams(window.location.search).get('ref') ?? '';
+      const hashParts = window.location.hash.split('?');
+      const hashRef = hashParts[1] ? new URLSearchParams(hashParts[1]).get('ref') ?? '' : '';
+      const candidate = (searchRef || hashRef).trim();
+      return isValidAddress(candidate) ? candidate : '';
+    } catch {
+      return '';
+    }
+  });
+  const [clearDelegationAfter, setClearDelegationAfter] = useState(true);
+
   // Execution & preview
   const [formError, setFormError] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [stageLabel, setStageLabel] = useState('');
   const [txResult, setTxResult] = useState<{
     hash: string;
     explorer: string;
+    action?: 'rescue' | 'moveERC20' | 'moveNFT';
     status: 'confirming' | TxConfirmationStatus;
     blockNumber?: string;
     reason?: string;
+    cleanupTxHash?: string;
+    cleanupExplorer?: string;
+    cleanupError?: string;
   } | null>(null);
   const [walletDelegationNote, setWalletDelegationNote] = useState('');
 
@@ -339,14 +366,25 @@ export function RescueTab({
   };
 
   const validateRescueForm = (): string | null => {
-    if (!normalizePrivateKey(compromisedKey)) {
+    const normKey = normalizePrivateKey(compromisedKey);
+    if (!normKey) {
       return 'Enter a valid 64-character compromised wallet private key.';
+    }
+    const compAddr = deriveAddressFromPrivateKey(normKey);
+    if (compAddr && compAddr.toLowerCase() === sponsor.address.toLowerCase()) {
+      return 'Sponsor wallet cannot be the same as the compromised wallet. Use a separate wallet to pay gas.';
     }
     if (!isValidAddress(safeRecipient)) {
       return 'Enter a valid 0x safe recipient wallet address.';
     }
+    if (compAddr && safeRecipient.trim().toLowerCase() === compAddr.toLowerCase()) {
+      return 'Safe recipient cannot be the same as the compromised wallet.';
+    }
     if (!isValidAddress(delegationContract)) {
       return 'Delegation contract address is invalid.';
+    }
+    if (referrerAddress.trim() !== '' && !isValidAddress(referrerAddress)) {
+      return 'Optional referrer address must be a valid 0x EVM address.';
     }
     if (useCustomChain && !isValidRpcUrl(customRpcUrl)) {
       return 'Enter a valid custom chain RPC URL.';
@@ -359,7 +397,10 @@ export function RescueTab({
         return 'Enter valid even-length hexadecimal calldata (0x...).';
       }
     }
-    if (operation === 'transfer_tokens' && assetKind === 'erc20') {
+    if (operation === 'transfer_tokens') {
+      if (assetKind === 'native') {
+        return `testclaimWeb moveERC20 sweeps ERC-20 token addresses only. To execute a native ${activeChain.nativeSymbol} call, use Contract Interaction or Claim & Transfer.`;
+      }
       const hasValid = tokens.some((t) => isValidAddress(t.address));
       if (!hasValid) return 'Add at least one valid ERC-20 token contract address.';
     }
@@ -368,8 +409,22 @@ export function RescueTab({
         if (!isValidAddress(targetContract)) return 'Enter a valid NFT mint contract address.';
         if (!isValidHexData(calldataHex)) return 'Enter valid mint hex calldata (0x...).';
       } else {
-        const hasValidNft = nfts.some((n) => isValidAddress(n.contract) && n.tokenId.trim() !== '');
-        if (!hasValidNft) return 'Add at least one NFT contract address and token ID.';
+        const validNfts = nfts.filter((n) => isValidAddress(n.contract) && n.tokenId.trim() !== '');
+        if (validNfts.length === 0) {
+          return 'Add at least one NFT contract address and token ID.';
+        }
+        for (const nft of validNfts) {
+          try {
+            const parsedId = BigInt(nft.tokenId.trim());
+            if (parsedId < 0n) return 'NFT token ID must be a non-negative integer.';
+            if (nft.standard === 'erc1155') {
+              const parsedQty = BigInt((nft.quantity || '1').trim());
+              if (parsedQty <= 0n) return 'ERC-1155 quantity must be at least 1.';
+            }
+          } catch {
+            return 'NFT token ID and quantity must be valid integers.';
+          }
+        }
       }
     }
     return null;
@@ -419,6 +474,65 @@ export function RescueTab({
     onNotify('success', `Rescue scheduled on ${activeChain.name}.`);
   };
 
+  const stageToText = (stage: RescueStage, detail?: string): string => {
+    if (detail) return detail;
+    switch (stage) {
+      case 'verifying':
+        return 'Verifying testclaimWeb contract...';
+      case 'signing':
+        return 'Signing EIP-712 payload...';
+      case 'simulating':
+        return 'Simulating transaction...';
+      case 'broadcasting':
+        return 'Broadcasting transaction...';
+      case 'confirming':
+        return 'Waiting for block confirmation...';
+      case 'cleaning':
+        return 'Clearing EIP-7702 delegation...';
+    }
+  };
+
+  const validTokenAddresses =
+    (operation === 'claim_transfer' || operation === 'transfer_tokens') && assetKind === 'erc20'
+      ? tokens
+          .map((t) => t.address.trim())
+          .filter((addr): addr is `0x${string}` => isValidAddress(addr))
+      : [];
+
+  const validNftItems: TestclaimNftItem[] =
+    operation === 'rescue_nfts' && nftMode === 'transfer'
+      ? nfts
+          .filter((n) => isValidAddress(n.contract) && n.tokenId.trim() !== '')
+          .map((n) => {
+            const is1155 = n.standard === 'erc1155';
+            let tokenId = 0n;
+            let amount = 1n;
+            try {
+              tokenId = BigInt(n.tokenId.trim());
+              amount = is1155 ? BigInt((n.quantity || '1').trim()) : 1n;
+            } catch {
+              // Caught by validateRescueForm before execution
+            }
+            return {
+              token: n.contract.trim() as `0x${string}`,
+              tokenId,
+              amount,
+              standard: is1155 ? TESTCLAIM_STD_ERC1155 : TESTCLAIM_STD_ERC721,
+            };
+          })
+      : [];
+
+  const usesClaimTarget =
+    operation === 'claim_transfer' ||
+    operation === 'contract_interaction' ||
+    (operation === 'rescue_nfts' && nftMode === 'mint_transfer');
+
+  const resolvedMethodName: 'rescue' | 'moveERC20' | 'moveNFT' = usesClaimTarget
+    ? 'rescue'
+    : operation === 'rescue_nfts'
+      ? 'moveNFT'
+      : 'moveERC20';
+
   const handleExecuteRescue = async () => {
     const err = validateRescueForm();
     if (err) {
@@ -428,16 +542,16 @@ export function RescueTab({
     }
 
     const normCompKey = normalizePrivateKey(compromisedKey)!;
-    const primaryTarget = (
-      targetContract.trim() ||
-      tokens.find((t) => isValidAddress(t.address))?.address ||
-      nfts.find((n) => isValidAddress(n.contract))?.contract ||
-      delegationContract
-    ) as `0x${string}`;
-
-    const primaryData = normalizeHexData(calldataHex) ?? '0x';
+    const claimTargetAddr = usesClaimTarget
+      ? (targetContract.trim() as `0x${string}`)
+      : undefined;
+    const claimDataHex = usesClaimTarget ? (normalizeHexData(calldataHex) ?? '0x') : undefined;
+    const referrerAddr = isValidAddress(referrerAddress)
+      ? (referrerAddress.trim() as `0x${string}`)
+      : TESTCLAIM_ZERO_ADDRESS;
 
     setExecuting(true);
+    setStageLabel('Verifying testclaimWeb contract...');
     setFormError('');
     setTxResult(null);
 
@@ -447,31 +561,47 @@ export function RescueTab({
         sponsorPrivateKey: sponsor.privateKey,
         compromisedPrivateKey: normCompKey,
         delegationContract: delegationContract as `0x${string}`,
-        primaryTarget,
-        primaryData,
-        primaryValueEth: txValueEth,
+        safeRecipient: safeRecipient.trim() as `0x${string}`,
+        tokens: validTokenAddresses,
+        nfts: validNftItems,
+        claimTarget: claimTargetAddr,
+        claimData: claimDataHex,
+        claimValueEth: usesClaimTarget ? txValueEth : '0',
+        referrer: referrerAddr,
+        clearDelegationAfter,
         gasMultiplier,
         customGasGwei: gasPreset === 'custom' ? customGasGwei : undefined,
-        onBroadcast: (hash) => {
+        onStage: (stage, detail) => {
+          setStageLabel(stageToText(stage, detail));
+        },
+        onBroadcast: (hash, action) => {
           const explorer = activeChain.explorerUrl
             ? getExplorerTxUrl(activeChain.explorerUrl, hash)
             : '';
           setPreviewOpen(false);
-          setTxResult({ hash, explorer, status: 'confirming' });
-          onNotify('info', `Broadcast sent on ${activeChain.name}. Waiting for block confirmation...`);
+          setTxResult({ hash, explorer, action, status: 'confirming' });
+          onNotify('info', `Broadcast ${action} on ${activeChain.name}. Waiting for block confirmation...`);
         },
       });
 
       const explorer = activeChain.explorerUrl
         ? getExplorerTxUrl(activeChain.explorerUrl, res.txHash)
         : '';
+      const cleanupExplorer =
+        res.cleanupTxHash && activeChain.explorerUrl
+          ? getExplorerTxUrl(activeChain.explorerUrl, res.cleanupTxHash)
+          : undefined;
       const conf = res.confirmation;
       setTxResult({
         hash: res.txHash,
         explorer,
+        action: res.action,
         status: conf.status,
         blockNumber: conf.blockNumber?.toString(),
         reason: conf.reason,
+        cleanupTxHash: res.cleanupTxHash,
+        cleanupExplorer,
+        cleanupError: res.cleanupError,
       });
       setPreviewOpen(false);
       onAddHistory({
@@ -488,13 +618,16 @@ export function RescueTab({
         explorerUrl: explorer || undefined,
         summary:
           conf.status === 'confirmed'
-            ? `Confirmed in block #${conf.blockNumber?.toString()}`
+            ? `${res.action} confirmed in block #${conf.blockNumber?.toString()}`
             : conf.status === 'reverted'
-              ? `Reverted in block #${conf.blockNumber?.toString()}`
-              : 'Pending confirmation on RPC',
+              ? `${res.action} reverted in block #${conf.blockNumber?.toString()}`
+              : `${res.action} pending confirmation on RPC`,
       });
       if (conf.status === 'confirmed') {
-        onNotify('success', `Confirmed in block #${conf.blockNumber?.toString()} on ${activeChain.name}.`);
+        onNotify(
+          'success',
+          `${res.action} confirmed in block #${conf.blockNumber?.toString()} on ${activeChain.name}.`
+        );
       } else if (conf.status === 'reverted') {
         onNotify('error', conf.reason ?? 'Transaction reverted on-chain.');
       } else {
@@ -519,6 +652,7 @@ export function RescueTab({
       onNotify('error', msg);
     } finally {
       setExecuting(false);
+      setStageLabel('');
     }
   };
 
@@ -988,7 +1122,11 @@ export function RescueTab({
               </div>
             ) : (
               <p className="text-sm text-slate-600 dark:text-slate-300 rounded-md border border-slate-200 dark:border-navy-700 bg-[#f6f9f9] dark:bg-navy-950 p-4">
-                Native {activeChain.nativeSymbol} held in the compromised wallet will be included in the sponsored atomic batch directly to your safe recipient (80% net / {RESCUE_FEE_PERCENT}% protocol fee).
+                The deployed <code className="font-mono">testclaimWeb</code> contract&apos;s{' '}
+                <code className="font-mono">moveERC20</code> method sweeps ERC-20 token addresses
+                only (80% net / {RESCUE_FEE_PERCENT}% protocol fee). To interact with a contract
+                requiring native {activeChain.nativeSymbol} value, use{' '}
+                <strong>Claim &amp; Transfer</strong> or <strong>Contract Interaction</strong>.
               </p>
             )}
           </div>
@@ -1210,6 +1348,41 @@ export function RescueTab({
           </div>
         </div>
 
+        {/* Safety & optional referrer */}
+        <div className="grid gap-4 md:grid-cols-2 border-t border-slate-200 dark:border-navy-800 pt-5">
+          <label className="flex items-start gap-2.5 text-sm text-navy-900 dark:text-slate-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={clearDelegationAfter}
+              onChange={(e) => setClearDelegationAfter(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+            <span>
+              <span className="font-medium">Clear EIP-7702 delegation after rescue</span>
+              <span className="block text-xs text-slate-500 dark:text-slate-400">
+                Automatically resets the compromised wallet delegation back to zero address after execution (recommended).
+              </span>
+            </span>
+          </label>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="referrer-address"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              Referrer Address (optional)
+            </label>
+            <input
+              id="referrer-address"
+              type="text"
+              value={referrerAddress}
+              onChange={(e) => setReferrerAddress(e.target.value)}
+              placeholder="0x... (leave empty for none)"
+              className="h-10 w-full rounded-md border border-slate-300 dark:border-navy-700 bg-white dark:bg-navy-950 px-3 font-mono text-xs text-navy-900 dark:text-slate-100"
+            />
+          </div>
+        </div>
+
         {/* Inline Error & Tx Result */}
         {formError && (
           <p className="flex items-start gap-2 rounded-md border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-700 dark:text-red-300">
@@ -1247,6 +1420,28 @@ export function RescueTab({
                 </span>
               </p>
               {txResult.reason && <p className="text-xs opacity-90">{txResult.reason}</p>}
+              {txResult.cleanupTxHash && (
+                <p className="text-xs opacity-90">
+                  Delegation cleared:{' '}
+                  {txResult.cleanupExplorer ? (
+                    <a
+                      href={txResult.cleanupExplorer}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono underline"
+                    >
+                      {truncateAddress(txResult.cleanupTxHash, 10, 6)}
+                    </a>
+                  ) : (
+                    <span className="font-mono">{truncateAddress(txResult.cleanupTxHash, 10, 6)}</span>
+                  )}
+                </p>
+              )}
+              {txResult.cleanupError && (
+                <p className="text-xs opacity-90">
+                  Delegation cleanup skipped: {txResult.cleanupError}
+                </p>
+              )}
             </div>
             {txResult.explorer && (
               <a
@@ -1286,7 +1481,7 @@ export function RescueTab({
               disabled={executing}
               className="inline-flex h-11 items-center gap-3 rounded-md bg-navy-900 dark:bg-teal-500 pl-5 pr-2 text-sm font-semibold text-white dark:text-navy-950 hover:bg-navy-800 dark:hover:bg-teal-400 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              <span>{executing ? 'Signing & Broadcasting...' : 'Execute Rescue'}</span>
+              <span>{executing ? stageLabel || 'Executing...' : 'Execute Rescue'}</span>
               <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-lime-400 text-navy-950">
                 {executing ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1334,9 +1529,32 @@ export function RescueTab({
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-slate-500 dark:text-slate-400">Delegation Contract</dt>
+                <dt className="text-slate-500 dark:text-slate-400">Contract Method</dt>
+                <dd className="font-mono font-semibold text-teal-700 dark:text-teal-300">
+                  testclaimWeb.{resolvedMethodName}(…)
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Delegation Contract (to)</dt>
                 <dd className="font-mono text-teal-700 dark:text-teal-300 break-all text-right">
                   {delegationContract}
+                </dd>
+              </div>
+              {usesClaimTarget && isValidAddress(targetContract) && (
+                <div className="flex justify-between gap-4">
+                  <dt className="text-slate-500 dark:text-slate-400">Claim / Call Target</dt>
+                  <dd className="font-mono text-navy-900 dark:text-white">
+                    {truncateAddress(targetContract.trim(), 10, 6)}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Assets</dt>
+                <dd className="font-mono text-navy-900 dark:text-white tabular-nums">
+                  {validTokenAddresses.length > 0 ? `${validTokenAddresses.length} ERC-20` : ''}
+                  {validTokenAddresses.length > 0 && validNftItems.length > 0 ? ' · ' : ''}
+                  {validNftItems.length > 0 ? `${validNftItems.length} NFT` : ''}
+                  {validTokenAddresses.length === 0 && validNftItems.length === 0 ? 'Claim call only' : ''}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
@@ -1355,6 +1573,12 @@ export function RescueTab({
                 <dt className="text-slate-500 dark:text-slate-400">Safe Recipient</dt>
                 <dd className="font-mono text-navy-900 dark:text-white">
                   {truncateAddress(safeRecipient, 10, 6)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500 dark:text-slate-400">Auto-clear delegation</dt>
+                <dd className="font-mono text-navy-900 dark:text-white">
+                  {clearDelegationAfter ? 'Yes (reset to 0x0)' : 'No'}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">

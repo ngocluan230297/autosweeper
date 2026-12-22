@@ -24,6 +24,35 @@ import {
   getActiveSiteUrl,
   getExplorerTxUrl,
 } from './chains';
+import {
+  concat,
+  keccak256,
+  pad,
+  recoverAddress,
+  toBytes,
+  encodeAbiParameters,
+  parseAbiParameters,
+} from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import {
+  TESTCLAIM_DOMAIN_TYPEHASH,
+  TESTCLAIM_MOVE_NFT_TYPEHASH,
+  TESTCLAIM_NFT_ITEM_TYPEHASH,
+  TESTCLAIM_RESCUE_TYPEHASH,
+  TESTCLAIM_STD_ERC1155,
+  TESTCLAIM_STD_ERC721,
+  TESTCLAIM_TRANSFER_TOKEN_TYPEHASH,
+  TESTCLAIM_ZERO_ADDRESS,
+} from './testclaimAbi';
+import {
+  buildMoveErc20StructHash,
+  buildMoveNftStructHash,
+  buildRescueStructHash,
+  buildTestclaimEip712Digest,
+  hashTestclaimNfts,
+  hashTestclaimTokens,
+  signTestclaimDigest,
+} from './evmClient';
 
 test('delegation contract matches configured Autosweeper address', () => {
   assert.equal(DELEGATION_CONTRACT_ADDRESS, '0x5773303A580ebB18179AAE36dC36d29d4604469c');
@@ -125,4 +154,135 @@ test('formatting helpers behave cleanly', () => {
   );
   assert.equal(getActiveSiteDomain(), 'www.autosweeper.tech');
   assert.equal(getActiveSiteUrl(), 'https://www.autosweeper.tech');
+});
+
+test('testclaimWeb EIP-712 typehashes match deployed bytecode constants', () => {
+  assert.equal(
+    TESTCLAIM_DOMAIN_TYPEHASH,
+    keccak256(
+      toBytes('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)')
+    )
+  );
+  assert.equal(
+    TESTCLAIM_NFT_ITEM_TYPEHASH,
+    keccak256(toBytes('NFTItem(address token,uint256 tokenId,uint256 amount,uint8 standard)'))
+  );
+  assert.equal(
+    TESTCLAIM_TRANSFER_TOKEN_TYPEHASH,
+    keccak256(
+      toBytes(
+        'TransferToken(address safeRecipient,bytes32 tokensHash,address feeWallet,address referrer,address testclaim,address sponsor,uint256 nonce,uint256 deadline)'
+      )
+    )
+  );
+  assert.equal(
+    TESTCLAIM_MOVE_NFT_TYPEHASH,
+    keccak256(
+      toBytes(
+        'MoveNFT(address safeRecipient,bytes32 nftsHash,address referrer,address testclaim,address sponsor,uint256 nonce,uint256 deadline)NFTItem(address token,uint256 tokenId,uint256 amount,uint8 standard)'
+      )
+    )
+  );
+  assert.equal(
+    TESTCLAIM_RESCUE_TYPEHASH,
+    keccak256(
+      toBytes(
+        'Rescue(address safeRecipient,bytes32 tokensHash,bytes32 nftsHash,address claimTarget,bytes32 claimDataHash,uint256 claimValue,address feeWallet,address referrer,address testclaim,address sponsor,uint256 nonce,uint256 deadline)NFTItem(address token,uint256 tokenId,uint256 amount,uint8 standard)'
+      )
+    )
+  );
+});
+
+test('testclaimWeb token and NFT hashes match Solidity ABI packing', () => {
+  assert.equal(hashTestclaimTokens([]), keccak256('0x'));
+  assert.equal(hashTestclaimNfts([]), keccak256('0x'));
+
+  const tokA = '0x1111111111111111111111111111111111111111';
+  const tokB = '0x2222222222222222222222222222222222222222';
+  const expectedTokens = keccak256(concat([pad(tokA, { size: 32 }), pad(tokB, { size: 32 })]));
+  assert.equal(hashTestclaimTokens([tokA, tokB]), expectedTokens);
+
+  const nfts = [
+    { token: tokA as `0x${string}`, tokenId: 42n, amount: 1n, standard: TESTCLAIM_STD_ERC721 },
+    { token: tokB as `0x${string}`, tokenId: 7n, amount: 3n, standard: TESTCLAIM_STD_ERC1155 },
+  ];
+  const expectedNfts = keccak256(
+    concat(
+      nfts.map((n) =>
+        keccak256(
+          encodeAbiParameters(parseAbiParameters('bytes32, address, uint256, uint256, uint8'), [
+            TESTCLAIM_NFT_ITEM_TYPEHASH,
+            n.token,
+            n.tokenId,
+            n.amount,
+            n.standard,
+          ])
+        )
+      )
+    )
+  );
+  assert.equal(hashTestclaimNfts(nfts), expectedNfts);
+});
+
+test('testclaimWeb EIP-712 signatures recover to compromised EOA for all 3 methods', async () => {
+  const compKey = generatePrivateKey();
+  const comp = privateKeyToAccount(compKey);
+  const sponsor = privateKeyToAccount(generatePrivateKey());
+  const recipient = '0x3333333333333333333333333333333333333333';
+  const feeWallet = '0x06A48cB5d9aE83D6ADa37AAD76997EeF051a8cbe';
+  const token = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600);
+
+  const structs = [
+    buildMoveErc20StructHash({
+      safeRecipient: recipient,
+      tokens: [token],
+      feeWallet,
+      referrer: TESTCLAIM_ZERO_ADDRESS,
+      testclaim: DELEGATION_CONTRACT_ADDRESS,
+      sponsor: sponsor.address,
+      nonce: 0n,
+      deadline,
+    }),
+    buildMoveNftStructHash({
+      safeRecipient: recipient,
+      nfts: [{ token, tokenId: 1n, amount: 1n, standard: TESTCLAIM_STD_ERC721 }],
+      referrer: TESTCLAIM_ZERO_ADDRESS,
+      testclaim: DELEGATION_CONTRACT_ADDRESS,
+      sponsor: sponsor.address,
+      nonce: 0n,
+      deadline,
+    }),
+    buildRescueStructHash({
+      safeRecipient: recipient,
+      tokens: [token],
+      nfts: [],
+      claimTarget: token,
+      claimData: '0x12345678',
+      claimValue: 0n,
+      feeWallet,
+      referrer: TESTCLAIM_ZERO_ADDRESS,
+      testclaim: DELEGATION_CONTRACT_ADDRESS,
+      sponsor: sponsor.address,
+      nonce: 0n,
+      deadline,
+    }),
+  ];
+
+  for (const structHash of structs) {
+    const sig = await signTestclaimDigest({
+      privateKey: compKey,
+      accountAddress: comp.address,
+      chainId: 1,
+      structHash,
+    });
+    assert.equal(sig.length, 132);
+    const digest = buildTestclaimEip712Digest({
+      chainId: 1,
+      accountAddress: comp.address,
+      structHash,
+    });
+    const recovered = await recoverAddress({ hash: digest, signature: sig });
+    assert.equal(recovered.toLowerCase(), comp.address.toLowerCase());
+  }
 });

@@ -477,6 +477,24 @@ export const TESTCLAIM_ABI = [
   { stateMutability: 'payable', type: 'receive' },
 ] as const;
 
+export const TESTCLAIM_EIP712_NAME = 'testclaimWeb';
+export const TESTCLAIM_EIP712_VERSION = '1';
+export const TESTCLAIM_ZERO_ADDRESS = '0x0000000000000000000000000000000000000000' as const;
+export const TESTCLAIM_STD_ERC721 = 1 as const;
+export const TESTCLAIM_STD_ERC1155 = 2 as const;
+export const TESTCLAIM_DEFAULT_DEADLINE_SECONDS = 3600;
+
+export const TESTCLAIM_DOMAIN_TYPEHASH =
+  '0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f' as const;
+export const TESTCLAIM_NFT_ITEM_TYPEHASH =
+  '0x995ac7f53f5c895cdde2cfe8473635059d6fc54746a090d0b23e6084458013ce' as const;
+export const TESTCLAIM_TRANSFER_TOKEN_TYPEHASH =
+  '0xa6d6cde57b71f46e3de0022c147be67ee7197f1ca1d1d677395e10fc74cfcd1b' as const;
+export const TESTCLAIM_MOVE_NFT_TYPEHASH =
+  '0x6ca6fb20b86413fdbcfc815a0dad10e28e081164aeeaa465002822e9b2c8ea2a' as const;
+export const TESTCLAIM_RESCUE_TYPEHASH =
+  '0xbec1920be1ea42b57d5a045870c23cbe386347d42ce72398be57395654c94767' as const;
+
 export interface TestclaimNftItem {
   token: `0x${string}`;
   tokenId: bigint;
